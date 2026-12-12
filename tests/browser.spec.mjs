@@ -1,0 +1,33 @@
+import { expect, test } from "@playwright/test";
+
+test("employee submits a payroll review and receives the published HR reply", async ({ page }) => {
+  const origin = process.env.APP_ORIGIN;
+  const employeeCode = process.env.DEMO_ACCESS_CODE;
+  const hrCode = process.env.HR_ACCESS_CODE;
+  if (!origin || !employeeCode || !hrCode) throw new Error("Load APP_ORIGIN, DEMO_ACCESS_CODE and HR_ACCESS_CODE first.");
+  await page.goto(origin);
+  await page.getByLabel("Employee", { exact: true }).selectOption("meenakshi");
+  await page.getByLabel("Demo access code").fill(employeeCode);
+  await page.getByRole("button", { name: "Open employee session" }).click();
+  await expect(page.getByRole("button", { name: "Switch profile", exact: true }).first()).toBeVisible();
+  const marker = "Demo " + Date.now();
+  await page.getByLabel("Your policy question").fill("Night shift allowance ₹150 ya ₹200? Payslip mein ₹150 aaya. " + marker);
+  await page.getByRole("button", { name: "Send question" }).click();
+  await page.getByRole("button", { name: "Request payroll review" }).click();
+  await expect(page.getByLabel("Details to share")).toHaveValue(new RegExp(marker));
+  await page.getByRole("button", { name: "Submit review" }).click();
+  await expect(page.getByRole("heading", { name: "My requests" })).toBeVisible();
+  await expect(page.getByText(marker, { exact: false })).toBeVisible();
+  await page.getByRole("button", { name: "HR workspace", exact: true }).click();
+  await page.getByLabel("HR access code").fill(hrCode);
+  await page.getByRole("button", { name: "Open HR workspace" }).click();
+  await expect(page.getByText(marker, { exact: false })).toBeVisible();
+  const reply = "Payroll will verify the covered shift and the payslip entry. " + marker;
+  await page.getByLabel("Reply to employee").fill(reply);
+  await page.getByRole("button", { name: "Publish HR reply" }).click();
+  await expect(page.getByText("Published reply", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Policy Gap Board" }).click();
+  await expect(page.getByRole("heading", { name: "Reconcile the plant allowance references" })).toBeVisible();
+  await page.getByRole("button", { name: "My requests" }).click();
+  await expect(page.getByText(reply, { exact: true })).toBeVisible();
+});
