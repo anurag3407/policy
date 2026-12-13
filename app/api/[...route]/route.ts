@@ -32,7 +32,7 @@ function json(data: unknown, status = 200) {
   return NextResponse.json(data, { status, headers: { "Cache-Control": "no-store" } });
 }
 function employee(req: NextRequest) {
-  return readSession(req.cookies.get(employeeCookie)?.value ?? "", "employee") ?? fail("Open an employee demo session first.", 401);
+  return readSession(req.cookies.get(employeeCookie)?.value ?? "", "employee") ?? fail("Sign in with an employee session first.", 401);
 }
 function hr(req: NextRequest) {
   return readSession(req.cookies.get(hrCookie)?.value ?? "", "hr") ?? fail("Sign in to HR first.", 401);
@@ -67,7 +67,8 @@ async function throttle(key: string, limit: number, windowMinutes: number) {
   if (!await checkRate(digest(key), limit, windowMinutes)) fail("Too many requests. Try again shortly.", 429);
 }
 function address(req: NextRequest) {
-  return req.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim()
+  return req.headers.get("cf-connecting-ip")?.trim()
+    ?? req.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim()
     ?? req.headers.get("x-forwarded-for")?.split(",")[0]?.trim()
     ?? req.headers.get("x-real-ip")?.trim()
     ?? "local";
@@ -87,8 +88,12 @@ async function handle(req: NextRequest, context: Context) {
       const scope = isHr ? "hr" : "employee";
       const data = await body(req, loginSchema);
       const expected = isHr ? process.env.HR_ACCESS_CODE : process.env.DEMO_ACCESS_CODE;
-      await throttle("login:" + scope + ":" + address(req), 14, 15);
-      if (!expected || !equalSecret(data.code, expected) || (!isHr && !data.profile)) fail("Check your access code and demo profile.", 401);
+      const clientIp = address(req);
+      await throttle("login:" + scope + ":" + clientIp, 8, 15);
+      if (!expected || !equalSecret(data.code, expected) || (!isHr && !data.profile)) {
+        await throttle("login-fail:" + scope + ":" + clientIp, 5, 15);
+        fail("Check your access code and employee profile.", 401);
+      }
       const session = newSession(scope, isHr ? undefined : data.profile);
       const res = json({ profile: session.profile ?? null });
       res.cookies.set(isHr ? hrCookie : employeeCookie, sign("session", session), { ...cookieOptions(), maxAge: 8 * 3600 });
@@ -106,8 +111,11 @@ async function handle(req: NextRequest, context: Context) {
     if (req.method === "POST" && where === "ask") {
       const session = employee(req);
       const { text } = await body(req, z.object({ text: question }));
-      await throttle("ask:" + session.id, 25, 10);
-      await throttle("ask-ip:" + address(req), 150, 10);
+      const clientIp = address(req);
+      const dailyLimit = Math.max(1, Number(process.env.AI_DAILY_LIMIT) || 500);
+      await throttle("ask:" + session.id, 20, 10);
+      await throttle("ask-ip:" + clientIp, 40, 15);
+      await throttle("ask-daily:" + new Date().toISOString().slice(0, 10), dailyLimit, 24 * 60);
       const started = Date.now();
       let routed: Awaited<ReturnType<typeof classify>>;
       try { routed = await classify(text); }
@@ -167,7 +175,7 @@ async function handle(req: NextRequest, context: Context) {
     }
     if (req.method === "POST" && where === "private/status") {
       const data = await body(req, z.object({ receipt: z.string().trim().regex(/^[a-zA-Z0-9_-]{43}$/) }));
-      await throttle("receipt:" + address(req), 35, 10);
+      await throttle("receipt:" + address(req), 10, 15);
       const result = await caseByReceipt(digest(data.receipt));
       if (!result) fail("No case matches that receipt.", 404);
       return json({ case: result });

@@ -10,15 +10,16 @@ type View = "chat" | "cases" | "private" | "hr";
 type Turn = { question: string; decisions?: Decision[]; error?: string; language?: Language };
 const languageTag = { en: "en", hi: "hi", ta: "ta", hinglish: "hi-Latn", tanglish: "ta-Latn" };
 const prompts = [
-  { icon: "calendar", title: "Leave & holidays", text: "Kitne CL bache hain mere? Aur kya Diwali ke saath 2 din jod sakta hoon?", profile: "arjun" },
-  { icon: "building", title: "Work from home", text: "Is WFH allowed for me on Fridays like the office staff?", profile: "selvi" },
-  { icon: "wifi", title: "Reimbursements", text: "Can I claim broadband ₹999/month? My manager said yes.", profile: "vikram" },
-  { icon: "wallet", title: "Shift allowance", text: "Night shift allowance ₹150 ya ₹200? Payslip mein ₹150 aaya.", profile: "meenakshi" },
+  { icon: "calendar", title: "Leave & holidays", text: "Kitne CL bache hain mere? Aur kya Diwali ke saath 2 din jod sakta hoon?" },
+  { icon: "building", title: "Work from home", text: "Is WFH allowed for me on Fridays like the office staff?" },
+  { icon: "wifi", title: "Reimbursements", text: "Can I claim broadband ₹999/month? My manager said yes." },
+  { icon: "wallet", title: "Shift allowance", text: "Night shift allowance ₹150 ya ₹200? Payslip mein ₹150 aaya." },
 ] as const;
 
 export function Desk() {
   const [view, setView] = useState<View>("chat");
   const [identity, setIdentity] = useState<ProfileId | null>(null);
+  const [sessionReady, setSessionReady] = useState(false);
   const [pick, setPick] = useState<ProfileId>("arjun");
   const [code, setCode] = useState("");
   const [input, setInput] = useState("");
@@ -32,9 +33,15 @@ export function Desk() {
   const [caseError, setCaseError] = useState("");
   const [caseLoading, setCaseLoading] = useState(false);
 
-  useEffect(() => { api<{ profile: ProfileId }>("employee/session").then((data) => {
-    setIdentity(data.profile); setPick(data.profile);
-  }).catch(() => {}); }, []);
+  useEffect(() => {
+    api<{ profile: ProfileId }>("employee/session")
+      .then((data) => {
+        setIdentity(data.profile);
+        setPick(data.profile);
+      })
+      .catch(() => {})
+      .finally(() => setSessionReady(true));
+  }, []);
 
   async function login(event: FormEvent) {
     event.preventDefault();
@@ -72,7 +79,7 @@ export function Desk() {
   }
   function navigate(next: View) {
     setView(next); setError("");
-    if (next === "cases") void loadCases();
+    if (next === "cases" && identity) void loadCases();
   }
   const profile = identity ? profiles[identity] : null;
 
@@ -80,21 +87,36 @@ export function Desk() {
     <aside className="rail">
       <div className="brand"><span className="mark"><Icon name="book" size={23} /></span><div>Policy Desk<small>PEOPLE OPERATIONS</small></div></div>
       <div className="nav-group"><p>WORKSPACE</p>
-        <button aria-current={view === "chat" ? "page" : undefined} onClick={() => navigate("chat")}><Icon name="chat" />Ask Policy Desk</button>
-        <button aria-current={view === "cases" ? "page" : undefined} onClick={() => navigate("cases")}><Icon name="inbox" />My requests</button>
-        <button aria-current={view === "private" ? "page" : undefined} onClick={() => navigate("private")}><Icon name="shield" />Contact HR privately</button>
+        {identity ? <>
+          <button aria-current={view === "chat" ? "page" : undefined} onClick={() => navigate("chat")}><Icon name="chat" />Ask Policy Desk</button>
+          <button aria-current={view === "cases" ? "page" : undefined} onClick={() => navigate("cases")}><Icon name="inbox" />My requests</button>
+          <button aria-current={view === "private" ? "page" : undefined} onClick={() => navigate("private")}><Icon name="shield" />Contact HR privately</button>
+        </> : (
+          <button aria-current={view !== "hr" ? "page" : undefined} onClick={() => navigate("chat")}><Icon name="lock" />Employee sign-in</button>
+        )}
       </div>
       <div className="nav-group hr-nav"><p>HR OPERATIONS</p><button aria-current={view === "hr" ? "page" : undefined} onClick={() => navigate("hr")}><Icon name="users" />HR workspace</button></div>
-      <div className="rail-foot"><span className="avatar">{profile?.name.slice(0, 2).toUpperCase() ?? "PD"}</span><div><strong>{profile?.name ?? "Demo workspace"}</strong><small>{profile?.site ?? "Fictional employee data"}</small></div>{profile && <button className="quiet" onClick={switchProfile} disabled={busy} aria-label="Switch profile" title="Switch profile"><Icon name="refresh" size={16} /></button>}</div>
+      <div className="rail-foot"><span className="avatar">{profile?.name.slice(0, 2).toUpperCase() ?? "PD"}</span><div><strong>{profile?.name ?? "Sign in required"}</strong><small>{profile?.site ?? "Protected workspace"}</small></div>{profile && <button className="quiet" onClick={switchProfile} disabled={busy} aria-label="Switch profile" title="Switch profile"><Icon name="refresh" size={16} /></button>}</div>
     </aside>
     <div className="right">
-      <header className="top"><span>People Operations <b>/</b> {view === "hr" ? "HR workspace" : "Employee support"}</span><span className="demo"><i />Demo environment</span></header>
-      {view === "hr" ? <HrDesk /> : <main className="main">
+      <header className="top"><span>People Operations <b>/</b> {view === "hr" ? "HR workspace" : identity ? "Employee support" : "Sign in"}</span><span className="demo"><i />{identity ? "Authenticated session" : "Sign in required"}</span></header>
+      {view === "hr" ? <HrDesk /> : !sessionReady ? <main className="main"><div className="panel hr-login">Checking session…</div></main> : !identity ? <main className="main">
+        <div className="hero"><span className="hero-icon"><Icon name="lock" size={25} /></span><h1>Sign in to Policy Desk</h1><p>Enter your employee access code to ask policy questions or check your requests.</p></div>
+        <section className="panel hr-login">
+          <div className="panel-title"><Icon name="users" />Employee sign-in</div>
+          <form onSubmit={login} className="stack">
+            <label>Employee<select value={pick} onChange={(e) => setPick(e.target.value as ProfileId)}>{profileIds.map((id) => <option value={id} key={id}>{profiles[id].name} · {profiles[id].site}</option>)}</select></label>
+            <label>Access code<input type="password" autoComplete="current-password" value={code} onChange={(e) => setCode(e.target.value)} required /></label>
+            <button className="primary" disabled={loginBusy}>{loginBusy ? "Signing in…" : "Open employee session"}</button>
+          </form>
+          {error && <p className="error" role="alert">{error}</p>}
+        </section>
+      </main> : <main className="main">
         {view === "chat" && <>
           <div className="hero"><span className="hero-icon"><Icon name="chat" size={25} /></span><h1>Ask Policy Desk</h1><p>Get a clear answer with its source, or take the question to HR.</p></div>
           <div className="chat-grid">
             <section className="chat-main" aria-label="Employee chat">
-              {turns.length === 0 && <div className="prompt-grid">{prompts.map((prompt) => <button key={prompt.title} className="prompt" onClick={() => { setInput(prompt.text); if (!identity) setPick(prompt.profile); }}><span className="prompt-icon"><Icon name={prompt.icon} /></span><span><strong>{prompt.title}</strong><small>{prompt.text}</small></span><Icon name="arrow" size={16} /></button>)}</div>}
+              {turns.length === 0 && <div className="prompt-grid">{prompts.map((prompt) => <button key={prompt.title} className="prompt" onClick={() => setInput(prompt.text)}><span className="prompt-icon"><Icon name={prompt.icon} /></span><span><strong>{prompt.title}</strong><small>{prompt.text}</small></span><Icon name="arrow" size={16} /></button>)}</div>}
               <div className="transcript" aria-live="polite">{turns.map((turn, index) => <div className="turn" key={index}><p className="question">{turn.question}</p>
                 {turn.error && <div className="answer"><p>{turn.error}</p><button className="text-button" onClick={() => setInput(turn.question)}>Retry question</button></div>}
                 {turn.decisions?.map((d) => <article className="answer" key={d.topic}>
@@ -107,10 +129,9 @@ export function Desk() {
               <form className="composer" onSubmit={ask}><label className="sr" htmlFor="question">Your policy question</label><textarea id="question" rows={2} maxLength={1000} placeholder="Ask about leave, WFH, reimbursements…" value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} /><div><span>English · தமிழ் · हिन्दी</span><button className="primary send" type="submit" disabled={!identity || busy || input.trim().length < 3} aria-label="Send question"><Icon name="up" size={19} /></button></div></form>
             </section>
             <aside className="side">
-              <section className="panel"><div className="panel-title"><Icon name="users" />Demo profile</div>
-              {profile ? <><div className="profile"><span className="avatar">{profile.name.slice(0, 2).toUpperCase()}</span><div><strong>{profile.name}</strong><small>{profile.role} · {profile.site}</small></div></div><button className="text-button" onClick={switchProfile} disabled={busy}>Switch profile <Icon name="arrow" size={14} /></button></> :
-                <form onSubmit={login} className="stack"><label>Employee<select value={pick} onChange={(e) => setPick(e.target.value as ProfileId)}>{profileIds.map((id) => <option value={id} key={id}>{profiles[id].name} · {profiles[id].site}</option>)}</select></label><label>Demo access code<input type="password" autoComplete="current-password" value={code} onChange={(e) => setCode(e.target.value)} required /></label><button className="primary" disabled={loginBusy}>{loginBusy ? "Opening…" : "Open employee session"}</button></form>}
-              {error && <p className="error" role="alert">{error}</p>}</section>
+              <section className="panel"><div className="panel-title"><Icon name="users" />Signed-in profile</div>
+                {profile && <><div className="profile"><span className="avatar">{profile.name.slice(0, 2).toUpperCase()}</span><div><strong>{profile.name}</strong><small>{profile.role} · {profile.site}</small></div></div><button className="text-button" onClick={switchProfile} disabled={busy}>Switch profile <Icon name="arrow" size={14} /></button></>}
+              </section>
               <section className="panel privacy"><Icon name="shield" size={23} /><h2>Need to talk to HR?</h2><p>Share a concern privately. Anonymous follow-up is available.</p><button className="text-button" onClick={() => navigate("private")}>Contact HR privately <Icon name="arrow" size={14} /></button></section>
             </aside>
           </div>
@@ -137,7 +158,7 @@ function ReviewForm({ decision, question, close, complete }: { decision: Decisio
     catch (reason) { setError((reason as Error).message); }
     finally { setBusy(false); }
   }
-  return <div className="scrim"><dialog ref={dialog} className="modal" aria-labelledby="review-title" onCancel={(event) => { event.preventDefault(); if (!busy) close(); }}><h2 id="review-title">Send to {decision.queue === "payroll" ? "payroll review" : "HR"}</h2><p>Review what HR will receive with your demo profile and applicable policy excerpts.</p><form className="stack" onSubmit={submit}><label>Details to share<textarea autoFocus rows={5} value={details} minLength={6} maxLength={1600} onChange={(e) => setDetails(e.target.value)} required /></label>{error && <p className="error" role="alert">{error}</p>}<div className="actions"><button className="secondary" type="button" onClick={close} disabled={busy}>Cancel</button><button className="primary" disabled={busy}>{busy ? "Submitting…" : "Submit review"}</button></div></form></dialog></div>;
+  return <div className="scrim"><dialog ref={dialog} className="modal" aria-labelledby="review-title" onCancel={(event) => { event.preventDefault(); if (!busy) close(); }}><h2 id="review-title">Send to {decision.queue === "payroll" ? "payroll review" : "HR"}</h2><p>Review what HR will receive with your employee profile and applicable policy excerpts.</p><form className="stack" onSubmit={submit}><label>Details to share<textarea autoFocus rows={5} value={details} minLength={6} maxLength={1600} onChange={(e) => setDetails(e.target.value)} required /></label>{error && <p className="error" role="alert">{error}</p>}<div className="actions"><button className="secondary" type="button" onClick={close} disabled={busy}>Cancel</button><button className="primary" disabled={busy}>{busy ? "Submitting…" : "Submit review"}</button></div></form></dialog></div>;
 }
 
 function PrivateForm({ signedIn, back }: { signedIn: boolean; back: () => void }) {

@@ -1,54 +1,63 @@
 # Policy Desk · The Policy Maze
 
-Policy Desk answers everyday HR questions against a fictional, versioned policy corpus. Employees get cited answers or a route to HR. HR sees a review inbox and a **Policy Gap Board** with recurring gaps, affected groups, and source excerpts side by side.
+Policy Desk answers everyday HR questions against a versioned, amendment-aware policy corpus. Employees sign in with an access code and get cited, role- and date-aware answers or a direct escalation to HR. HR signs into a separate workspace with a **Review Inbox**, confidential anonymous receipt tracking, and a **Policy Gap Board** surfacing recurring discrepancies and conflicting source excerpts side by side.
 
 ## Run locally
 
-Use Node.js 24+, npm, and Docker Compose or a PostgreSQL database. Run these commands from the extracted `policy-desk` directory.
+Use Node.js 24+, npm, and Docker Compose (or Supabase / PostgreSQL). Run these commands from the `policy-desk` directory:
 
 ```sh
-npm install --include=optional
+npm install --include=optional --legacy-peer-deps
 cp .env.example .env.local
 docker compose up -d --wait db
 npm run db:migrate
 npm run dev
 ```
 
-Fill in `.env.local` after copying it and before migration or startup. Use the exact browser origin as `APP_ORIGIN`. By default, open **http://127.0.0.1:3000**. The first online install completes the lockfile for the pinned Eve dependency. Run `npm ls eve` to confirm installation before starting the live agent. For the deterministic local mode, set `POLICY_DEMO_ROUTER=1` and leave the AI Gateway key blank.
+Fill in `.env.local` after copying it and before migration or startup. Use the exact browser origin as `APP_ORIGIN` (by default **http://127.0.0.1:3000**).
+
+Policy Desk supports three routing modes:
+1. **Eve mode:** Install optional dependencies (`eve`), leave `AI_API_BASE_URL` blank, and set `EVE_SERVICE_TOKEN` (32+ chars) + `AI_GATEWAY_API_KEY`. Run `npm ls eve` to confirm installation.
+2. **Custom OpenAI-compatible endpoint mode:** Set `AI_API_BASE_URL`, `AI_API_KEY`, and `AI_MODEL` (e.g., River AI, OpenAI, OpenRouter, Groq, or Ollama). TLS is automatically enabled for remote PostgreSQL hosts such as Supabase.
+3. **Deterministic offline mode:** Set `POLICY_DEMO_ROUTER=1` and leave AI keys blank.
 
 | Environment variable | Purpose |
 | --- | --- |
-| `APP_ORIGIN` | Browser and Eve HTTP origin |
-| `DATABASE_URL` | PostgreSQL connection string. Use a pooled Neon URL on Vercel. |
+| `APP_ORIGIN` | Exact browser and server origin (`http://127.0.0.1:3000` or `https://your-domain`) |
+| `SUPABASE_DB_URL` | Optional remote PostgreSQL / Supabase Session Pooler URI (overrides `DATABASE_URL`) |
+| `DATABASE_URL` | PostgreSQL connection string for local dev or pooled production DB |
 | `APP_SESSION_SECRET` | Random signing secret, 32 characters minimum |
-| `EVE_SERVICE_TOKEN` | Independent server-to-server bearer token, 32 characters minimum |
-| `DEMO_ACCESS_CODE` | Access code for the fictional employee profiles |
-| `HR_ACCESS_CODE` | Independent code for the HR workspace |
-| `AI_GATEWAY_API_KEY` | Vercel AI Gateway credential for live Eve turns and evals |
-| `POLICY_DEMO_ROUTER` | Optional local development flag. Set to `1` to use the deterministic demo router without Eve or a model credential. |
+| `DEMO_ACCESS_CODE` | Access code for employee workspace sign-in |
+| `HR_ACCESS_CODE` | Independent access code for the HR workspace |
+| `EVE_SERVICE_TOKEN` | Server-to-server bearer token for `/eve/v1/session`, 32 characters minimum (Eve mode) |
+| `AI_GATEWAY_API_KEY` | Vercel AI Gateway credential for live Eve turns and `npm run eval` (Eve mode) |
+| `AI_API_BASE_URL` | Custom OpenAI-compatible base URL (Custom AI mode) |
+| `AI_API_KEY` | Bearer key for `AI_API_BASE_URL` (Custom AI mode) |
+| `AI_MODEL` | Model ID for `AI_API_BASE_URL` (Custom AI mode) |
+| `AI_TIMEOUT_MS` | Request timeout in milliseconds for custom AI calls (default `22000`) |
+| `AI_DAILY_LIMIT` | Global daily cap on `/api/ask` queries enforced in PostgreSQL (default `500`) |
+| `POLICY_DEMO_ROUTER` | Optional local flag (`1` for deterministic local routing without model credentials) |
 
-## What Eve does
+## What Eve does (and how safety routing works)
 
-- **Instructions and structured output** classify the question into supported topics, languages, and risk flags. This lets a compound or code-switched question reach several rules in one turn.
-- **The HTTP channel** accepts server-authenticated routing calls. The app owns sessions, access to personal mock records, and response rendering.
-- **A lifecycle hook** emits metadata on settled and failed turns. The app separately records routing outcomes, latency, policy revision, and clause identifiers.
-- **Native evals** cover 30 fictional inputs. Code resolves scope, effective dates, and explicit amendments after classification. HR publishes the employee-facing response from the review inbox.
+- **Instructions and structured output** ([agent/agent.ts](agent/agent.ts), [agent/instructions.md](agent/instructions.md)) classify employee messages strictly into supported `language`, `topics`, and `riskFlags` JSON so compound or code-switched questions (English, Hindi, Tamil, Hinglish, Tanglish) hit all relevant rules in one turn without ever letting the model invent ₹ amounts or legal conclusions.
+- **HTTP channel** ([agent/channels/eve.ts](agent/channels/eve.ts)) accepts bearer-authenticated server routing calls on `/eve/v1/session`. Server code ([lib/resolver.ts](lib/resolver.ts), [policy/corpus.ts](policy/corpus.ts)) owns sessions, role/site/date resolution, and explicit amendment precedence (`replaces`).
+- **Lifecycle hook** ([agent/hooks/audit.ts](agent/hooks/audit.ts)) emits structured logs on settled and failed turns while the app records routing outcomes, latency, revision, and clause IDs into `audit_event`.
+- **Native evals** ([evals/routing.eval.ts](evals/routing.eval.ts)) cover 30 multilingual fixtures including prompt-injection attempts, code-switched compound questions, and historical effective dates (`YYYY-MM-DD`).
 
-Recognized sensitive language can route directly to HR before calling Eve. The confidential form always bypasses the model. Chat, tool logs, and hosted model retention must be reviewed before a real pilot. Use fictional data in this demo. The language templates cover English, Hindi, Tamil, Hinglish, and Tanglish. Provide an ISO date in a policy question to look up a historical rate.
+Recognized sensitive phrases (grievances, maternity/legal, pay disputes, personal separation payouts) short-circuit directly to HR before any model call, and the confidential intake form always bypasses the model and issues an anonymous cryptographic receipt.
 
 ## Two example conversations
 
-**Vikram · Field sales.** “Can I claim broadband ₹999/month? My manager said yes.”
+**Vikram · Field sales.** “Can I claim broadband ₹999/month? My manager said yes.”  
+Policy Desk cites the March finance amendment (`FIN-MAR-25`) and explains the ₹750 cap for eligible Sales (`TR-5.3` shown as the superseded earlier clause).
 
-Policy Desk cites the March finance amendment and explains the ₹750 cap for eligible Sales. The source drawer shows which clause applied and the earlier general cap.
+**Meenakshi · Hosur plant.** “Night shift allowance ₹150 ya ₹200? Payslip mein ₹150 aaya.”  
+Policy Desk cites the 2024 wage settlement (`WS-2024-3`) over handbook `HB-9.2`, flags the pay discrepancy for **Payroll review**, and records `night-shift-handbook` on the HR **Policy Gap Board**.
 
-**Meenakshi · Hosur plant.** “Night shift allowance ₹150 ya ₹200? Payslip mein ₹150 aaya.”
+## Verification
 
-Policy Desk cites the settlement and offers payroll review. Submit the case, open **HR workspace** with its separate code, publish a reply, then return to **My requests** and refresh. The Gap Board also records the handbook and settlement discrepancy.
-
-## Verification and hosted demo
-
-- `npm test` runs the deterministic policy and authentication tests. `npm run typecheck` checks the web application. `npm run eval` exercises 30 live Eve fixtures three times with AI Gateway credentials.
-- `POLICY_TEST_DATABASE_URL=<disposable-database-url> node tests/api.integration.ts` checks the API against a test database. It also supports a local PGlite module path through `POLICY_TEST_PGLITE`. The integration test exercises case ownership, consent, idempotency, replies, and anonymous receipt access.
-- With a fresh demo running, install Playwright using `npm install --no-save @playwright/test` and `npx playwright install chromium`. Then run `node --env-file=.env.local node_modules/@playwright/test/cli.js test tests/browser.spec.mjs --workers=1`.
-- Complete the online install before deploying the project root to Vercel with Node.js 24 and the variables above. Set `APP_ORIGIN` to the deployed origin, leave `POLICY_DEMO_ROUTER` disabled, and run the SQL migration against the Neon demo database before opening the link. Verify employee and HR sign-in, the full payroll review loop, and that `/eve/v1/session` rejects unauthenticated requests. Share demo access codes through the event's approved submission channel.
+- `npm test` runs the deterministic policy, security, and router tests.
+- `npm run typecheck` checks TypeScript across the web app.
+- `npm run eval` exercises the 30 Eve fixtures (`--strict --repeat 3`) with `AI_GATEWAY_API_KEY`.
+- `POLICY_TEST_DATABASE_URL=<disposable-postgres-url> npm run test:api` runs end-to-end API integration tests (case ownership, idempotency, HR replies, anonymous receipts, and rate limits).

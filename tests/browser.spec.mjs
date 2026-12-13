@@ -7,7 +7,7 @@ test("employee submits a payroll review and receives the published HR reply", as
   if (!origin || !employeeCode || !hrCode) throw new Error("Load APP_ORIGIN, DEMO_ACCESS_CODE and HR_ACCESS_CODE first.");
   await page.goto(origin);
   await page.getByLabel("Employee", { exact: true }).selectOption("meenakshi");
-  await page.getByLabel("Demo access code").fill(employeeCode);
+  await page.getByLabel("Access code").fill(employeeCode);
   await page.getByRole("button", { name: "Open employee session" }).click();
   await expect(page.getByRole("button", { name: "Switch profile", exact: true }).first()).toBeVisible();
   const marker = "Demo " + Date.now();

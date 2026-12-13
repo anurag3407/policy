@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { classificationSchema, languages, topics, type Classification } from "./contracts.ts";
+import { classify as classifyWithEve } from "./eve-router.ts";
 import { detectTopics, mergeRouting, redactForRouter } from "./routing.ts";
 
 const FALLBACK_INSTRUCTIONS = [
@@ -74,17 +75,22 @@ async function requestCompletion(
 
 /**
  * Classifies an employee question using server-side safety guards first, then either
- * deterministic demo routing or a configured OpenAI-compatible custom AI endpoint.
+ * deterministic demo routing, a custom OpenAI-compatible endpoint, or the Eve HTTP channel.
  */
-export async function classify(question: string): Promise<{ intent: Classification; mode: "custom-ai" | "demo" | "private" }> {
+export async function classify(question: string): Promise<{ intent: Classification; mode: "custom-ai" | "eve" | "demo" | "private" }> {
   const guarded = detectTopics(question);
   if (guarded.riskFlags.length) return { intent: guarded, mode: "private" };
-  if (process.env.POLICY_DEMO_ROUTER === "1") return { intent: guarded, mode: "demo" };
+  if (process.env.POLICY_DEMO_ROUTER === "1" && !process.env.VERCEL) return { intent: guarded, mode: "demo" };
 
   const baseUrl = process.env.AI_API_BASE_URL?.trim();
   const model = process.env.AI_MODEL?.trim();
   const apiKey = process.env.AI_API_KEY?.trim();
-  if (!baseUrl || !model) throw new Error("Custom AI endpoint configuration unavailable");
+  if (!baseUrl || !model) {
+    if (process.env.EVE_SERVICE_TOKEN && process.env.EVE_SERVICE_TOKEN.length >= 32) {
+      return classifyWithEve(question);
+    }
+    throw new Error("Router configuration unavailable");
+  }
 
   const timeoutMs = Number(process.env.AI_TIMEOUT_MS) > 0 ? Number(process.env.AI_TIMEOUT_MS) : 22_000;
   const signal = AbortSignal.timeout(timeoutMs);
