@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server.js";
 import { z } from "zod";
 import { topics } from "../../../lib/contracts.ts";
-import { classify } from "../../../lib/eve-router.ts";
+import { classify } from "../../../lib/ai-router.ts";
 import { caseSources, getSources, resolveQuestion } from "../../../lib/resolver.ts";
 import { profiles, profileIds } from "../../../lib/profiles.ts";
 import { revision } from "../../../policy/corpus.ts";
@@ -67,7 +67,10 @@ async function throttle(key: string, limit: number, windowMinutes: number) {
   if (!await checkRate(digest(key), limit, windowMinutes)) fail("Too many requests. Try again shortly.", 429);
 }
 function address(req: NextRequest) {
-  return process.env.VERCEL ? req.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim() ?? "unknown" : "local";
+  return req.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim()
+    ?? req.headers.get("x-forwarded-for")?.split(",")[0]?.trim()
+    ?? req.headers.get("x-real-ip")?.trim()
+    ?? "local";
 }
 function cookieOptions() {
   return { httpOnly: true, sameSite: "strict" as const, secure: process.env.APP_ORIGIN?.startsWith("https:"), path: "/" };

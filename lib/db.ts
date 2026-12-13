@@ -1,13 +1,15 @@
 import pg from "pg";
 import type { CaseRecord, Decision, Queue, Source } from "./contracts.ts";
+import { pgConnectionConfig, resolveDatabaseUrl } from "./db-config.mjs";
 import { gapDetails } from "./resolver.ts";
 import { revision } from "../policy/corpus.ts";
 
 const globalDb = globalThis as typeof globalThis & { policyPool?: pg.Pool };
 export function db() {
-  if (!process.env.DATABASE_URL) throw new Error("Database connection unavailable");
+  const url = resolveDatabaseUrl();
+  if (!url) throw new Error("Database connection unavailable");
   return globalDb.policyPool ??= new pg.Pool({
-    connectionString: process.env.DATABASE_URL, max: 4, connectionTimeoutMillis: 3500, idleTimeoutMillis: 15000,
+    ...pgConnectionConfig(url), max: 4, connectionTimeoutMillis: 5000, idleTimeoutMillis: 15000,
   });
 }
 

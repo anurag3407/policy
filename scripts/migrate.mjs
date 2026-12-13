@@ -1,8 +1,10 @@
 import { readFile } from "node:fs/promises";
 import pg from "pg";
+import { pgConnectionConfig, resolveDatabaseUrl } from "../lib/db-config.mjs";
 
-if (!process.env.DATABASE_URL) throw new Error("Set DATABASE_URL before running migrations.");
-const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
+const url = resolveDatabaseUrl();
+if (!url) throw new Error("Set SUPABASE_DB_URL or DATABASE_URL before running migrations.");
+const client = new pg.Client(pgConnectionConfig(url));
 await client.connect();
 try {
   await client.query("BEGIN");
